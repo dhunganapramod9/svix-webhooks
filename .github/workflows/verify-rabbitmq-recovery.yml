@@ -26,8 +26,16 @@ jobs:
           components: clippy
       - name: Start RabbitMQ
         run: |
-          docker compose -f testing-docker-compose.yml up -d rabbitmq
-          timeout 90 bash -c 'until docker compose -f testing-docker-compose.yml exec -T rabbitmq rabbitmq-diagnostics -q check_running; do sleep 2; done'
+          archive=rabbitmq_delayed_message_exchange-3.11.1.ez
+          docker run -d --name svix-rabbitmq -p 127.0.0.1:5672:5672 \
+            -e RABBITMQ_DEFAULT_USER=xivs -e RABBITMQ_DEFAULT_PASS=xivs \
+            -v "$PWD/rabbit/plugins/$archive:/opt/rabbitmq/plugins/$archive:ro" \
+            rabbitmq:3.11.13-management-alpine
+          if ! timeout 90 bash -c 'until docker exec svix-rabbitmq rabbitmq-diagnostics -q check_running > /dev/null 2>&1; do docker inspect -f "{{.State.Running}}" svix-rabbitmq | grep -qx true || exit 1; sleep 2; done'; then
+            docker logs --tail 100 svix-rabbitmq
+            exit 1
+          fi
+          docker exec svix-rabbitmq rabbitmq-plugins enable rabbitmq_delayed_message_exchange
       - name: Verify regression fails on baseline behavior
         run: |
           source=svix-server/src/queue/rabbitmq.rs

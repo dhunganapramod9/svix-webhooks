@@ -1,0 +1,54 @@
+name: Verify RabbitMQ recovery
+on:
+  push:
+    branches: [ci/verify-svix-rabbitmq]
+permissions:
+  contents: read
+jobs:
+  rabbitmq:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    defaults:
+      run:
+        working-directory: server
+    env:
+      SVIX_JWT_SECRET: test value
+      SVIX_QUEUE_TYPE: rabbitmq
+      SVIX_CACHE_TYPE: memory
+      SVIX_RABBIT_DSN: amqp://xivs:xivs@localhost:5672/%2f
+      CARGO_INCREMENTAL: 1
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: '1.95.0'
+          components: clippy
+      - name: Start RabbitMQ
+        run: |
+          docker compose -f testing-docker-compose.yml up -d rabbitmq
+          timeout 90 bash -c 'until docker compose -f testing-docker-compose.yml exec -T rabbitmq rabbitmq-diagnostics -q check_running; do sleep 2; done'
+      - name: Verify regression fails on baseline behavior
+        run: |
+          source=svix-server/src/queue/rabbitmq.rs
+          sed -i 's/ConnectionProperties::default().enable_auto_recover()/ConnectionProperties::default()/' "$source"
+          if cargo test --locked -p svix-server --lib test_existing_rabbitmq_queue_recovers_after_connection_loss -- --ignored > "$RUNNER_TEMP/baseline-result" 2>&1; then
+            echo 'The regression unexpectedly passed without automatic recovery'
+            exit 1
+          fi
+          tail -45 "$RUNNER_TEMP/baseline-result"
+          grep -F 'existing producer and consumer should deliver after the connection drops' "$RUNNER_TEMP/baseline-result"
+          git restore -- "$source"
+      - name: Run all RabbitMQ queue tests
+        run: cargo test --locked -p svix-server --lib queue::rabbitmq::tests -- --ignored
+      - name: Lint server library and tests
+        run: cargo clippy --locked -p svix-server --tests -- -D warnings
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly
+          components: rustfmt
+      - run: cargo fmt --manifest-path server/Cargo.toml --all -- --check

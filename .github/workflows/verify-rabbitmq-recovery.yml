@@ -30,12 +30,12 @@ jobs:
           docker run -d --name svix-rabbitmq -p 127.0.0.1:5672:5672 \
             -e RABBITMQ_DEFAULT_USER=xivs -e RABBITMQ_DEFAULT_PASS=xivs \
             -v "$PWD/rabbit/plugins/$archive:/opt/rabbitmq/plugins/$archive:ro" \
+            -v "$PWD/rabbit/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro" \
             rabbitmq:3.11.13-management-alpine
           if ! timeout 90 bash -c 'until (echo > /dev/tcp/127.0.0.1/5672) 2>/dev/null; do docker inspect -f "{{.State.Running}}" svix-rabbitmq | grep -qx true || exit 1; sleep 2; done'; then
             docker logs --tail 100 svix-rabbitmq
             exit 1
           fi
-          docker exec --user rabbitmq svix-rabbitmq rabbitmq-plugins enable rabbitmq_delayed_message_exchange
       - name: Verify regression fails on baseline behavior
         run: |
           source=svix-server/src/queue/rabbitmq.rs
